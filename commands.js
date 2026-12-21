@@ -21,7 +21,7 @@ function numeroDe(jid) {
 function acharParticipante(lista, jids) {
   const numeros = jids.filter(Boolean).map(numeroDe);
   return lista.find((p) => {
-    const ids = [p.id, p.phoneNumber, p.lid].filter(Boolean).map(numeroDe);
+    const ids = [p.id, p.jid, p.phoneNumber, p.lid].filter(Boolean).map(numeroDe);
     return ids.some((id) => numeros.includes(id));
   });
 }
@@ -41,10 +41,21 @@ async function handleCommand(sock, msg) {
     '';
 
   const cmd = text.trim().toLowerCase().split(/\s+/)[0];
-  const comandos = ['tabela', 'pagamento', '.ping', '.fechar', '.abrir', '.ban'];
+  const comandos = ['tabela', 'pagamento', '.ping', '.fechar', '.abrir', '.ban', '.debug'];
   if (!comandos.includes(cmd)) return;
 
   const ehGrupo = from.endsWith('@g.us');
+
+  if (cmd === '.debug' && ehGrupo) {
+    const lista = await participantes(sock, from);
+    const texto =
+      'BOT: ' + JSON.stringify(sock.user) + '\n' +
+      'EU: ' + JSON.stringify(msg.key) + '\n\n' +
+      lista.map((p) => JSON.stringify(p)).join('\n');
+    await sock.sendMessage(from, { text: texto }, { quoted: msg });
+    return;
+  }
+
   const comandoAdm = ['.fechar', '.abrir', '.ban'].includes(cmd);
 
   if (comandoAdm && !ehGrupo) {
