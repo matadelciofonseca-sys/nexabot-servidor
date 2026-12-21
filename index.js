@@ -1,4 +1,4 @@
-const express = require('express');
+const http = require('http');
 const pino = require('pino');
 const {
   default: makeWASocket,
@@ -7,7 +7,6 @@ const {
 } = require('@whiskeysockets/baileys');
 const { handleCommand } = require('./commands');
 
-const app = express();
 const port = process.env.PORT || 3000;
 
 let sock;
@@ -50,22 +49,25 @@ async function startBot() {
   });
 }
 
-app.get('/', (req, res) => {
-  res.send(connected ? 'NexaBot conectado ✔️' : 'NexaBot a aguardar ligacao');
-});
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
 
-app.get('/pairing', async (req, res) => {
-  try {
-    const number = (req.query.number || '').replace(/\D/g, '');
-    if (!number) return res.send('Falta o numero. Exemplo: /pairing?number=2588XXXXXXXX');
-    if (connected) return res.send('Ja esta conectado ✔️');
-    if (!sock) return res.send('Bot ainda a iniciar, tenta de novo em 10 segundos');
-    const code = await sock.requestPairingCode(number);
-    res.send('Codigo de ligacao: ' + code);
-  } catch (e) {
-    res.send('Erro: ' + e.message);
+  if (url.pathname === '/pairing') {
+    try {
+      const number = (url.searchParams.get('number') || '').replace(/\D/g, '');
+      if (!number) return res.end('Falta o numero. Exemplo: /pairing?number=2588XXXXXXXX');
+      if (connected) return res.end('Ja esta conectado ✔️');
+      if (!sock) return res.end('Bot ainda a iniciar, tenta de novo em 10 segundos');
+      const code = await sock.requestPairingCode(number);
+      return res.end('Codigo de ligacao: ' + code);
+    } catch (e) {
+      return res.end('Erro: ' + e.message);
+    }
   }
+
+  res.end(connected ? 'NexaBot conectado ✔️' : 'NexaBot a aguardar ligacao');
 });
 
-app.listen(port, () => console.log('Servidor na porta ' + port));
+server.listen(port, () => console.log('Servidor na porta ' + port));
 startBot();
