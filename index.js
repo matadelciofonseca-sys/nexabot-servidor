@@ -1,4 +1,5 @@
-const http = require('http');
+process.on('unhandledRejection', (e) => console.log('Erro ignorado:', e?.message || e));
+process.on('uncaughtException', (e) => console.log('Erro ignorado:', e?.message || e));const http = require('http');
 const pino = require('pino');
 const {
   default: makeWASocket,
