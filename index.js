@@ -1,75 +1,71 @@
-const http = require('http');
-const fs = require('fs');
+const express = require('express');
 const pino = require('pino');
-const { default: makeWASocket, useMultiFileAuthState, fetchLatestBaileysVersion, Browsers, DisconnectReason } = require('@whiskeysockets/baileys');
+const {
+  default: makeWASocket,
+  useMultiFileAuthState,
+  DisconnectReason
+} = require('@whiskeysockets/baileys');
+const { handleCommand } = require('./commands');
 
-const sessoes = {};
+const app = express();
+const port = process.env.PORT || 3000;
 
-async function criarSessao(numero) {
-  if (sessoes[numero] && sessoes[numero].sock) return sessoes[numero];
-  const pasta = 'sessao-' + numero;
-  const { state, saveCreds } = await useMultiFileAuthState(pasta);
-  const { version } = await fetchLatestBaileysVersion();
-  const sock = makeWASocket({
-    version,
+let sock;
+let connected = false;
+
+async function startBot() {
+  const { state, saveCreds } = await useMultiFileAuthState('auth_info');
+
+  sock = makeWASocket({
     auth: state,
-    browser: Browsers.ubuntu('Chrome'),
     logger: pino({ level: 'silent' }),
     printQRInTerminal: false
   });
-  const sessao = { sock, conectado: false, pronto: null };
-  sessao.pronto = new Promise(resolve => { sessao._resolve = resolve; });
-  sessoes[numero] = sessao;
+
   sock.ev.on('creds.update', saveCreds);
-  sock.ev.on('connection.update', (u) => {
-    if (u.qr) sessao._resolve();
-    if (u.connection === 'open') {
-      sessao.conectado = true;
-      sessao._resolve();
-      console.log('Conectado:', numero);
+
+  sock.ev.on('connection.update', (update) => {
+    const { connection, lastDisconnect } = update;
+    if (connection === 'open') {
+      connected = true;
+      console.log('Bot conectado ao WhatsApp');
     }
-    if (u.connection === 'close') {
-      sessao.conectado = false;
-      const codigoErro = u.lastDisconnect?.error?.output?.statusCode;
-      delete sessoes[numero];
-      if (codigoErro === DisconnectReason.loggedOut) {
-        fs.rmSync(pasta, { recursive: true, force: true });
-      } else if (state.creds.registered) {
-        setTimeout(() => criarSessao(numero), 2000);
-      }
+    if (connection === 'close') {
+      connected = false;
+      const statusCode = lastDisconnect?.error?.output?.statusCode;
+      console.log('Conexao fechada:', statusCode);
+      if (statusCode !== DisconnectReason.loggedOut) startBot();
     }
   });
-  return sessao;
+
+  sock.ev.on('messages.upsert', async ({ messages, type }) => {
+    if (type !== 'notify') return;
+    const msg = messages[0];
+    if (!msg.message) return;
+    try {
+      await handleCommand(sock, msg);
+    } catch (e) {
+      console.log('Erro no comando:', e);
+    }
+  });
 }
 
-const servidor = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://localhost');
-  const numero = (url.searchParams.get('number') || '').replace(/[^0-9]/g, '');
-  res.setHeader('Content-Type', 'text/plain');
-
-  if (url.pathname === '/') return res.end('NexaBot servidor online');
-
-  if (url.pathname === '/pairing') {
-    if (!numero) return res.end('erro-numero');
-    try {
-      const sessao = await criarSessao(numero);
-      if (sessao.conectado) return res.end('ja-conectado');
-      await Promise.race([sessao.pronto, new Promise(r => setTimeout(r, 15000))]);
-      await new Promise(r => setTimeout(r, 2000));
-      const codigo = await sessao.sock.requestPairingCode(numero);
-      return res.end(codigo);
-    } catch (e) {
-      console.log(e);
-      return res.end('erro-' + e.message);
-    }
-  }
-
-  if (url.pathname === '/status') {
-    const sessao = sessoes[numero];
-    return res.end(sessao && sessao.conectado ? 'conectado' : 'aguardando');
-  }
-
-  res.end('nao-encontrado');
+app.get('/', (req, res) => {
+  res.send(connected ? 'NexaBot conectado ✔️' : 'NexaBot a aguardar ligacao');
 });
 
-servidor.listen(process.env.PORT || 3000, () => console.log('Servidor ligado'));
+app.get('/pairing', async (req, res) => {
+  try {
+    const number = (req.query.number || '').replace(/\D/g, '');
+    if (!number) return res.send('Falta o numero. Exemplo: /pairing?number=2588XXXXXXXX');
+    if (connected) return res.send('Ja esta conectado ✔️');
+    if (!sock) return res.send('Bot ainda a iniciar, tenta de novo em 10 segundos');
+    const code = await sock.requestPairingCode(number);
+    res.send('Codigo de ligacao: ' + code);
+  } catch (e) {
+    res.send('Erro: ' + e.message);
+  }
+});
+
+app.listen(port, () => console.log('Servidor na porta ' + port));
+startBot();
