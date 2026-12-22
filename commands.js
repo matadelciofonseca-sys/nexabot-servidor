@@ -2,7 +2,7 @@ const tabela = require('./tabela');
 const pagamento = require('./pagamento');
 
 const avisoAdm = `⚠️ *Atenção*
-Para eu funcionar neste grupo, preciso de ser administrador.
+Para eu fazer isso neste grupo, preciso de ser administrador.
 Por favor, coloca-me como ADM do grupo. 🙏`;
 
 async function participantes(sock, groupId) {
@@ -63,52 +63,56 @@ async function handleCommand(sock, msg) {
     return;
   }
 
-  if (ehGrupo) {
+  // Só quem manda comando de ADM precisa ser ADM.
+  // Não verificamos se o bot é ADM aqui porque os participantes
+  // vêm só com @lid e o bot vem com número, nunca casam.
+  if (ehGrupo && comandoAdm && !msg.key.fromMe) {
     const lista = await participantes(sock, from);
-    if (!ehAdmNaLista(lista, [sock.user.id, sock.user.lid])) {
-      await sock.sendMessage(from, { text: avisoAdm }, { quoted: msg });
+    const remetente = [msg.key.participant, msg.key.participantAlt].filter(Boolean);
+    if (!ehAdmNaLista(lista, remetente)) {
+      await sock.sendMessage(from, { text: '⚠️ Só administradores podem usar esse comando.' }, { quoted: msg });
       return;
-    }
-    if (comandoAdm) {
-      const remetente = [msg.key.participant, msg.key.participantAlt].filter(Boolean);
-      if (!ehAdmNaLista(lista, remetente) && !msg.key.fromMe) {
-        await sock.sendMessage(from, { text: '⚠️ Só administradores podem usar esse comando.' }, { quoted: msg });
-        return;
-      }
     }
   }
 
-  if (cmd === '.ping') {
-    await sock.sendMessage(from, { text: '🏓 Pong! NexaBot online ✔️' }, { quoted: msg });
-  } else if (cmd === 'tabela') {
-    await sock.sendMessage(from, { text: tabela }, { quoted: msg });
-  } else if (cmd === 'pagamento') {
-    await sock.sendMessage(from, { text: pagamento }, { quoted: msg });
-  } else if (cmd === '.fechar') {
-    await sock.groupSettingUpdate(from, 'announcement');
-    await sock.sendMessage(from, { text: '🔒 Grupo fechado. Só administradores podem enviar mensagens.' }, { quoted: msg });
-  } else if (cmd === '.abrir') {
-    await sock.groupSettingUpdate(from, 'not_announcement');
-    await sock.sendMessage(from, { text: '🔓 Grupo aberto. Todos podem enviar mensagens.' }, { quoted: msg });
-  } else if (cmd === '.ban') {
-    const contexto = msg.message?.extendedTextMessage?.contextInfo || {};
-    const alvoJid = contexto.mentionedJid?.[0] || contexto.participant;
-    if (!alvoJid) {
-      await sock.sendMessage(from, { text: '⚠️ Marca a pessoa ou responde à mensagem dela.\nExemplo: .ban @pessoa' }, { quoted: msg });
-      return;
+  try {
+    if (cmd === '.ping') {
+      await sock.sendMessage(from, { text: '🏓 Pong! NexaBot online ✔️' }, { quoted: msg });
+    } else if (cmd === 'tabela') {
+      await sock.sendMessage(from, { text: tabela }, { quoted: msg });
+    } else if (cmd === 'pagamento') {
+      await sock.sendMessage(from, { text: pagamento }, { quoted: msg });
+    } else if (cmd === '.fechar') {
+      await sock.groupSettingUpdate(from, 'announcement');
+      await sock.sendMessage(from, { text: '🔒 Grupo fechado. Só administradores podem enviar mensagens.' }, { quoted: msg });
+    } else if (cmd === '.abrir') {
+      await sock.groupSettingUpdate(from, 'not_announcement');
+      await sock.sendMessage(from, { text: '🔓 Grupo aberto. Todos podem enviar mensagens.' }, { quoted: msg });
+    } else if (cmd === '.ban') {
+      const contexto = msg.message?.extendedTextMessage?.contextInfo || {};
+      const alvoJid = contexto.mentionedJid?.[0] || contexto.participant;
+      if (!alvoJid) {
+        await sock.sendMessage(from, { text: '⚠️ Marca a pessoa ou responde à mensagem dela.\nExemplo: .ban @pessoa' }, { quoted: msg });
+        return;
+      }
+      const lista = await participantes(sock, from);
+      const alvo = acharParticipante(lista, [alvoJid]);
+      if (!alvo) {
+        await sock.sendMessage(from, { text: '⚠️ Não encontrei essa pessoa no grupo.' }, { quoted: msg });
+        return;
+      }
+      if (alvo.admin === 'admin' || alvo.admin === 'superadmin') {
+        await sock.sendMessage(from, { text: '⚠️ Não posso remover um administrador.' }, { quoted: msg });
+        return;
+      }
+      await sock.groupParticipantsUpdate(from, [alvo.id], 'remove');
+      await sock.sendMessage(from, { text: '🚫 Membro removido do grupo.' }, { quoted: msg });
     }
-    const lista = await participantes(sock, from);
-    const alvo = acharParticipante(lista, [alvoJid]);
-    if (!alvo) {
-      await sock.sendMessage(from, { text: '⚠️ Não encontrei essa pessoa no grupo.' }, { quoted: msg });
-      return;
+  } catch (e) {
+    console.log('Erro comando', cmd, e.message);
+    if (comandoAdm) {
+      await sock.sendMessage(from, { text: avisoAdm }, { quoted: msg });
     }
-    if (alvo.admin === 'admin' || alvo.admin === 'superadmin') {
-      await sock.sendMessage(from, { text: '⚠️ Não posso remover um administrador.' }, { quoted: msg });
-      return;
-    }
-    await sock.groupParticipantsUpdate(from, [alvo.id], 'remove');
-    await sock.sendMessage(from, { text: '🚫 Membro removido do grupo.' }, { quoted: msg });
   }
 }
 
