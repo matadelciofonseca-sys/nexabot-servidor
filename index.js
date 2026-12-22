@@ -1,26 +1,83 @@
 process.on('unhandledRejection', e => console.log('Erro ignorado:', e?.message || e));
 process.on('uncaughtException', e => console.log('Erro ignorado:', e?.message || e));
 const http = require('http');
-const fs = require('fs');
 const pino = require('pino');
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, Browsers } = require('@whiskeysockets/baileys');
+const { MongoClient } = require('mongodb');
+const { default: makeWASocket, DisconnectReason, fetchLatestBaileysVersion, Browsers, BufferJSON, initAuthCreds, proto } = require('@whiskeysockets/baileys');
 const { handleCommand } = require('./commands');
 
 const port = process.env.PORT || 3000;
 const sessions = new Map();
 const seen = new Set();
+let colecao = null;
+
+async function ligarMongo() {
+  const client = new MongoClient(process.env.MONGODB_URI);
+  await client.connect();
+  colecao = client.db('nexabot').collection('sessoes');
+  console.log('Mongo ligado ✔️');
+}
+
+async function ler(number, key) {
+  const doc = await colecao.findOne({ _id: number + ':' + key });
+  return doc ? JSON.parse(doc.value, BufferJSON.reviver) : null;
+}
+async function gravar(number, key, data) {
+  await colecao.updateOne(
+    { _id: number + ':' + key },
+    { $set: { value: JSON.stringify(data, BufferJSON.replacer) } },
+    { upsert: true }
+  );
+}
+async function apagar(number, key) {
+  await colecao.deleteOne({ _id: number + ':' + key });
+}
+
+async function useMongoAuthState(number) {
+  const creds = (await ler(number, 'creds')) || initAuthCreds();
+  return {
+    state: {
+      creds,
+      keys: {
+        get: async (type, ids) => {
+          const data = {};
+          await Promise.all(ids.map(async id => {
+            let value = await ler(number, type + '-' + id);
+            if (type === 'app-state-sync-key' && value) {
+              value = proto.Message.AppStateSyncKeyData.fromObject(value);
+            }
+            data[id] = value;
+          }));
+          return data;
+        },
+        set: async (data) => {
+          const tarefas = [];
+          for (const type in data) {
+            for (const id in data[type]) {
+              const value = data[type][id];
+              const key = type + '-' + id;
+              tarefas.push(value ? gravar(number, key, value) : apagar(number, key));
+            }
+          }
+          await Promise.all(tarefas);
+        }
+      }
+    },
+    saveCreds: () => gravar(number, 'creds', creds)
+  };
+}
 
 async function startSession(number) {
   if (sessions.has(number)) return sessions.get(number);
   const s = { number, sock: null, connected: false, qrReady: false, pairingCode: null, pairingAt: 0, starting: true };
   sessions.set(number, s);
   try {
-    const { state, saveCreds } = await useMultiFileAuthState('sessions/' + number);
+    const { state, saveCreds } = await useMongoAuthState(number);
     const { version } = await fetchLatestBaileysVersion();
     const sock = makeWASocket({ version, auth: state, logger: pino({ level: 'silent' }), printQRInTerminal: false, browser: Browsers.ubuntu('Chrome'), syncFullHistory: false });
     s.sock = sock;
     sock.ev.on('creds.update', saveCreds);
-    sock.ev.on('connection.update', u => {
+    sock.ev.on('connection.update', async u => {
       if (u.qr) { s.qrReady = true; console.log(number, 'pronto para pairing'); }
       if (u.connection === 'open') { s.connected = true; s.starting = false; s.pairingCode = null; console.log(number, 'bot conectado'); }
       if (u.connection === 'close') {
@@ -28,8 +85,9 @@ async function startSession(number) {
         console.log(number, 'conexao fechada', code);
         s.connected = false; s.qrReady = false; s.pairingCode = null; s.starting = false;
         sessions.delete(number);
-        if (code === DisconnectReason.loggedOut) fs.rmSync('sessions/' + number, { recursive: true, force: true });
-        else setTimeout(() => startSession(number), 5000);
+        if (code === DisconnectReason.loggedOut) {
+          await colecao.deleteMany({ _id: { $regex: '^' + number + ':' } });
+        } else setTimeout(() => startSession(number), 5000);
       }
     });
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
@@ -49,16 +107,6 @@ async function startSession(number) {
   }
   return s;
 }
-
-// Restaurar sessões já ligadas
-try {
-  for (const n of fs.readdirSync('sessions')) {
-    try {
-      const creds = JSON.parse(fs.readFileSync('sessions/' + n + '/creds.json'));
-      if (creds.registered) startSession(n);
-    } catch {}
-  }
-} catch {}
 
 const page = `<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
 <title>NexaBot</title><body style="font-family:sans-serif;text-align:center;padding:30px">
@@ -95,4 +143,14 @@ http.createServer(async (req, res) => {
   }
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
   res.end(page);
-}).listen(port, () => console.log('Servidor na porta ' + port));
+}).listen(port, async () => {
+  console.log('Servidor na porta ' + port);
+  await ligarMongo();
+  const docs = await colecao.find({ _id: { $regex: ':creds$' } }).toArray();
+  for (const doc of docs) {
+    try {
+      const creds = JSON.parse(doc.value, BufferJSON.reviver);
+      if (creds.registered) startSession(doc._id.split(':')[0]);
+    } catch {}
+  }
+});
