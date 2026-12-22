@@ -1,11 +1,13 @@
 process.on('unhandledRejection', (e) => console.log('Erro ignorado:', e?.message || e));
-process.on('uncaughtException', (e) => console.log('Erro ignorado:', e?.message || e));const http = require('http');
+process.on('uncaughtException', (e) => console.log('Erro ignorado:', e?.message || e));
+const http = require('http');
 const pino = require('pino');
 const {
   default: makeWASocket,
   useMultiFileAuthState,
   DisconnectReason,
-  fetchLatestBaileysVersion
+  fetchLatestBaileysVersion,
+  Browsers
 } = require('@whiskeysockets/baileys');
 const { handleCommand } = require('./commands');
 
@@ -13,10 +15,15 @@ const port = process.env.PORT || 3000;
 let sock;
 let connected = false;
 let starting = false;
+let qrReady = false;
+let pairingCode = null;
+let pairingAt = 0;
 
 async function startBot() {
   if (starting) return;
   starting = true;
+  qrReady = false;
+  pairingCode = null;
   try {
     const { state, saveCreds } = await useMultiFileAuthState('auth_info');
     const { version } = await fetchLatestBaileysVersion();
@@ -26,13 +33,18 @@ async function startBot() {
       auth: state,
       logger: pino({ level: 'silent' }),
       printQRInTerminal: false,
-      browser: ['Ubuntu', 'Chrome', '20.0.04']
+      browser: Browsers.ubuntu('Chrome'),
+      syncFullHistory: false
     });
 
     sock.ev.on('creds.update', saveCreds);
 
     sock.ev.on('connection.update', (update) => {
-      const { connection, lastDisconnect } = update;
+      const { connection, lastDisconnect, qr } = update;
+      if (qr) {
+        qrReady = true;
+        console.log('Pronto para pairing');
+      }
       if (connection === 'open') {
         connected = true;
         starting = false;
@@ -41,6 +53,8 @@ async function startBot() {
       if (connection === 'close') {
         connected = false;
         starting = false;
+        qrReady = false;
+        pairingCode = null;
         const statusCode = lastDisconnect?.error?.output?.statusCode;
         console.log('Conexao fechada:', statusCode);
         if (statusCode !== DisconnectReason.loggedOut) {
@@ -70,17 +84,24 @@ const server = http.createServer(async (req, res) => {
     try {
       const number = (url.searchParams.get('number') || '').replace(/\D/g, '');
       if (!number) return res.end('Falta o numero');
-      if (connected) return res.end('Ja esta conectado ✔️');
-      if (!sock) return res.end('Bot ainda a iniciar, tenta em 10 segundos');
-      if (sock.authState.creds.registered) return res.end('Sessao antiga registada, aguarda ligar');
-      await new Promise(r => setTimeout(r, 3000));
-      const code = await sock.requestPairingCode(number);
-      return res.end('Codigo de ligacao: ' + code);
+      if (connected) return res.end('Ja esta conectado');
+      if (pairingCode && Date.now() - pairingAt < 120000) {
+        return res.end('Codigo de ligacao: ' + pairingCode);
+      }
+      for (let i = 0; i < 30 && !qrReady; i++) {
+        await new Promise(r => setTimeout(r, 1000));
+      }
+      if (!sock || !qrReady) return res.end('Ainda nao esta pronto, espera 10 segundos e tenta outra vez');
+      pairingCode = await sock.requestPairingCode(number);
+      pairingAt = Date.now();
+      console.log('Codigo gerado para', number);
+      return res.end('Codigo de ligacao: ' + pairingCode);
     } catch (e) {
+      pairingCode = null;
       return res.end('Erro: ' + e.message);
     }
   }
-  res.end(connected ? 'NexaBot conectado ✔️' : 'NexaBot a aguardar ligacao');
+  res.end(connected ? 'NexaBot conectado' : 'NexaBot a aguardar ligacao');
 });
 
 server.listen(port, () => console.log('Servidor na porta ' + port));
