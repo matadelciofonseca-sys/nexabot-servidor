@@ -68,22 +68,49 @@ async function useMongoAuthState(number) {
   };
 }
 
+function capturarNome(s, sock, state) {
+  const nome = sock?.user?.name || sock?.user?.verifiedName || state?.creds?.me?.name || state?.creds?.me?.verifiedName || '';
+  if (nome) s.nome = nome;
+  const numero = (sock?.user?.id || state?.creds?.me?.id || '').split(':')[0].split('@')[0].replace(/\D/g, '');
+  if (numero) s.numeroReal = numero;
+  return s.nome;
+}
+
 async function startSession(number) {
   if (sessions.has(number)) return sessions.get(number);
   const s = { number, sock: null, connected: false, qrReady: false, qr: null, pairingCode: null, pairingAt: 0, starting: true, nome: '', numeroReal: '' };
   sessions.set(number, s);
   try {
     const { state, saveCreds } = await useMongoAuthState(number);
+    capturarNome(s, null, state);
     const { version } = await fetchLatestBaileysVersion();
     const sock = makeWASocket({ version, auth: state, logger: pino({ level: 'silent' }), printQRInTerminal: false, browser: Browsers.ubuntu('Chrome'), syncFullHistory: false });
     s.sock = sock;
-    sock.ev.on('creds.update', saveCreds);
+    sock.ev.on('creds.update', u => {
+      if (u?.me?.name) s.nome = u.me.name;
+      if (u?.me?.verifiedName && !s.nome) s.nome = u.me.verifiedName;
+      capturarNome(s, sock, state);
+      saveCreds();
+    });
+    sock.ev.on('contacts.upsert', contactos => {
+      for (const c of contactos) {
+        const num = (c.id || '').split(':')[0].split('@')[0].replace(/\D/g, '');
+        if (num && num === s.numeroReal && (c.notify || c.name)) s.nome = c.notify || c.name;
+      }
+    });
+    sock.ev.on('contacts.update', contactos => {
+      for (const c of contactos) {
+        const num = (c.id || '').split(':')[0].split('@')[0].replace(/\D/g, '');
+        if (num && num === s.numeroReal && (c.notify || c.name)) s.nome = c.notify || c.name;
+      }
+    });
     sock.ev.on('connection.update', async u => {
       if (u.qr) { s.qrReady = true; s.qr = u.qr; console.log(number, 'pronto para pairing'); }
       if (u.connection === 'open') {
         s.connected = true; s.starting = false; s.pairingCode = null; s.qr = null;
-        s.nome = sock.user?.name || sock.user?.verifiedName || '';
-        s.numeroReal = (sock.user?.id || '').split(':')[0].split('@')[0].replace(/\D/g, '');
+        capturarNome(s, sock, state);
+        setTimeout(() => capturarNome(s, sock, state), 3000);
+        setTimeout(() => capturarNome(s, sock, state), 10000);
         console.log(number, 'bot conectado', s.nome, s.numeroReal);
       }
       if (u.connection === 'close') {
@@ -97,6 +124,9 @@ async function startSession(number) {
       }
     });
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
+      for (const msg of messages) {
+        if (msg.key.fromMe && msg.pushName) s.nome = msg.pushName;
+      }
       if (pausados.has(number)) return;
       for (const msg of messages) {
         if (!msg.message || seen.has(msg.key.id)) continue;
@@ -136,6 +166,14 @@ http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     const s = sessions.get(number);
     if (s && s.connected) {
+      if (!s.nome) {
+        try {
+          const creds = await ler(number, 'creds');
+          if (creds?.me?.name) s.nome = creds.me.name;
+          else if (creds?.me?.verifiedName) s.nome = creds.me.verifiedName;
+          if (!s.numeroReal && creds?.me?.id) s.numeroReal = creds.me.id.split(':')[0].split('@')[0].replace(/\D/g, '');
+        } catch {}
+      }
       const estado = pausados.has(number) ? 'pausado' : 'conectado';
       return res.end(estado + '\n' + (s.nome || '') + '\n' + (s.numeroReal || number));
     }
