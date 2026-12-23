@@ -1,4 +1,4 @@
-console.log('COMMANDS NOVO V5 A CARREGAR');
+console.log('COMMANDS NOVO V6 A CARREGAR');
 const fs = require('fs');
 const path = require('path');
 const tabela = require('./tabela');
@@ -44,6 +44,10 @@ try {
   }
 } catch (e) {
   console.log('Erro a ler pasta comandos:', e.message);
+}
+
+if (comandosPasta['.recebedor']) {
+  comandosPasta['.rec'] = comandosPasta['.recebedor'];
 }
 console.log('Total comandos da pasta:', Object.keys(comandosPasta).length);
 
@@ -115,7 +119,11 @@ async function handleCommand(sock, msg) {
     return;
   }
 
-  const comandoAdm = ['.fechar', '.abrir', '.ban'].includes(cmd) || comandosAdmPasta.includes(cmd);
+  const mudarRecebedor = ['.recebedor', '.rec'].includes(cmd) && args.length > 0;
+  const comandoAdm =
+    ['.fechar', '.abrir', '.ban'].includes(cmd) ||
+    comandosAdmPasta.includes(cmd) ||
+    mudarRecebedor;
 
   if (comandoAdm && !ehGrupo) {
     await sock.sendMessage(from, { text: '⚠️ Esse comando só funciona em grupo.' }, { quoted: msg });
