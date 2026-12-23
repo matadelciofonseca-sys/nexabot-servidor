@@ -70,7 +70,7 @@ async function useMongoAuthState(number) {
 
 async function startSession(number) {
   if (sessions.has(number)) return sessions.get(number);
-  const s = { number, sock: null, connected: false, qrReady: false, pairingCode: null, pairingAt: 0, starting: true };
+  const s = { number, sock: null, connected: false, qrReady: false, qr: null, pairingCode: null, pairingAt: 0, starting: true };
   sessions.set(number, s);
   try {
     const { state, saveCreds } = await useMongoAuthState(number);
@@ -79,12 +79,12 @@ async function startSession(number) {
     s.sock = sock;
     sock.ev.on('creds.update', saveCreds);
     sock.ev.on('connection.update', async u => {
-      if (u.qr) { s.qrReady = true; console.log(number, 'pronto para pairing'); }
-      if (u.connection === 'open') { s.connected = true; s.starting = false; s.pairingCode = null; console.log(number, 'bot conectado'); }
+      if (u.qr) { s.qrReady = true; s.qr = u.qr; console.log(number, 'pronto para pairing'); }
+      if (u.connection === 'open') { s.connected = true; s.starting = false; s.pairingCode = null; s.qr = null; console.log(number, 'bot conectado'); }
       if (u.connection === 'close') {
         const code = u.lastDisconnect?.error?.output?.statusCode;
         console.log(number, 'conexao fechada', code);
-        s.connected = false; s.qrReady = false; s.pairingCode = null; s.starting = false;
+        s.connected = false; s.qrReady = false; s.qr = null; s.pairingCode = null; s.starting = false;
         sessions.delete(number);
         if (code === DisconnectReason.loggedOut) {
           await colecao.deleteMany({ _id: { $regex: '^' + number + ':' } });
@@ -132,6 +132,25 @@ http.createServer(async (req, res) => {
     const s = sessions.get(number);
     return res.end(s && s.connected ? 'conectado' : 'desconectado');
   }
+  if (url.pathname === '/qr') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    if (number.length < 10) return res.end('Número inválido');
+    const s = await startSession(number);
+    if (s.connected) return res.end('conectado');
+    for (let i = 0; i < 30 && !s.qr && !s.connected; i++) await new Promise(r => setTimeout(r, 1000));
+    if (s.connected) return res.end('conectado');
+    return res.end(s.qr || 'espera');
+  }
+  if (url.pathname === '/desconectar') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    const s = sessions.get(number);
+    pausados.delete(number);
+    sessions.delete(number);
+    try { if (s && s.sock) await s.sock.logout(); } catch {}
+    try { await colecao.deleteMany({ _id: { $regex: '^' + number + ':' } }); } catch {}
+    console.log(number, 'bot desconectado');
+    return res.end('desconectado');
+  }
   if (url.pathname === '/pausar') {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     pausados.add(number);
@@ -148,11 +167,11 @@ http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     if (number.length < 10) return res.end('Número inválido');
     const s = await startSession(number);
-    if (s.connected) return res.end('Já está conectado ✔️');
+    if (s.connected) return res.end('conectado');
     if (s.pairingCode && Date.now() - s.pairingAt < 120000) return res.end(s.pairingCode);
     for (let i = 0; i < 30 && !s.qrReady && !s.connected; i++) await new Promise(r => setTimeout(r, 1000));
-    if (s.connected) return res.end('Já está conectado ✔️');
-    if (!s.qrReady) return res.end('Espera 10 segundos e tenta outra vez');
+    if (s.connected) return res.end('conectado');
+    if (!s.qrReady) return res.end('espera');
     try {
       s.pairingCode = await s.sock.requestPairingCode(number);
       s.pairingAt = Date.now();
