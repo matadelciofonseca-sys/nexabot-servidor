@@ -1,4 +1,4 @@
-console.log('COMMANDS NOVO V3 A CARREGAR');
+console.log('COMMANDS NOVO V4 A CARREGAR');
 const fs = require('fs');
 const path = require('path');
 const tabela = require('./tabela');
@@ -8,12 +8,12 @@ const avisoAdm = `⚠️ *Atenção*
 Para eu fazer isso neste grupo, preciso de ser administrador.
 Por favor, coloca-me como ADM do grupo. 🙏`;
 
-function extrairFuncao(modulo) {
+function extrairFuncao(modulo, nome) {
   if (typeof modulo === 'function') return modulo;
   if (!modulo || typeof modulo !== 'object') return null;
   const candidatos = [
-    modulo.execute, modulo.executar, modulo.run, modulo.handler,
-    modulo.comando, modulo.funcao, modulo.default, modulo.main
+    modulo[nome], modulo.execute, modulo.executar, modulo.run,
+    modulo.handler, modulo.comando, modulo.funcao, modulo.default, modulo.main
   ];
   for (const c of candidatos) if (typeof c === 'function') return c;
   for (const chave of Object.keys(modulo)) {
@@ -31,13 +31,9 @@ try {
     const nome = ficheiro.replace(/\.js$/, '').toLowerCase();
     try {
       const modulo = require(path.join(pasta, ficheiro));
-      const funcao = extrairFuncao(modulo);
+      const funcao = extrairFuncao(modulo, nome);
       if (funcao) {
         comandosPasta['.' + nome] = funcao;
-        const nomeExtra = modulo && (modulo.nome || modulo.name || modulo.comandoNome);
-        if (typeof nomeExtra === 'string' && nomeExtra) {
-          comandosPasta['.' + nomeExtra.replace(/^\./, '').toLowerCase()] = funcao;
-        }
         console.log('Comando carregado: .' + nome);
       } else {
         console.log('Comando ignorado (sem função):', ficheiro, typeof modulo, modulo && Object.keys(modulo));
@@ -137,7 +133,7 @@ async function handleCommand(sock, msg) {
 
   try {
     if (daPasta && !['.ping', '.ban'].includes(cmd)) {
-      await daPasta(sock, msg, args, text);
+      await daPasta(sock, msg, text, args);
     } else if (cmd === '.ping') {
       await sock.sendMessage(from, { text: '🏓 Pong! NexaBot online ✔️' }, { quoted: msg });
     } else if (cmd === 'tabela') {
@@ -171,10 +167,11 @@ async function handleCommand(sock, msg) {
       await sock.sendMessage(from, { text: '🚫 Membro removido do grupo.' }, { quoted: msg });
     }
   } catch (e) {
-    console.log('Erro comando', cmd, e.message);
-    if (comandoAdm) {
-      await sock.sendMessage(from, { text: avisoAdm }, { quoted: msg });
-    }
+    console.log('Erro comando', cmd, e);
+    const semPermissao = /not-authorized|forbidden|401|403/i.test(e.message || '');
+    await sock.sendMessage(from, {
+      text: semPermissao && comandoAdm ? avisoAdm : '⚠️ Erro no comando ' + cmd + ': ' + e.message
+    }, { quoted: msg });
   }
 }
 
