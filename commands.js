@@ -1,9 +1,42 @@
+const fs = require('fs');
+const path = require('path');
 const tabela = require('./tabela');
 const pagamento = require('./pagamento');
 
 const avisoAdm = `⚠️ *Atenção*
 Para eu fazer isso neste grupo, preciso de ser administrador.
 Por favor, coloca-me como ADM do grupo. 🙏`;
+
+// Carrega todos os ficheiros da pasta comandos automaticamente.
+// Ex: comandos/menu.js vira o comando .menu
+const comandosPasta = {};
+try {
+  const pasta = path.join(__dirname, 'comandos');
+  for (const ficheiro of fs.readdirSync(pasta)) {
+    if (!ficheiro.endsWith('.js')) continue;
+    const nome = ficheiro.replace(/\.js$/, '').toLowerCase();
+    try {
+      const funcao = require(path.join(pasta, ficheiro));
+      if (typeof funcao === 'function') {
+        comandosPasta['.' + nome] = funcao;
+        console.log('Comando carregado: .' + nome);
+      } else {
+        console.log('Comando ignorado (não exporta função):', ficheiro);
+      }
+    } catch (e) {
+      console.log('Erro a carregar comando', ficheiro, e.message);
+    }
+  }
+} catch (e) {
+  console.log('Erro a ler pasta comandos:', e.message);
+}
+
+// Comandos que só ADM do grupo pode usar
+const comandosAdmPasta = [
+  '.promover', '.despromover', '.rebaixar', '.ban', '.apagar',
+  '.fechargrupo', '.fechartudo', '.hidetag', '.marcartodos',
+  '.tagadm', '.bemvindo', '.reviver'
+];
 
 async function participantes(sock, groupId) {
   try {
@@ -38,11 +71,16 @@ async function handleCommand(sock, msg) {
   const text =
     msg.message?.conversation ||
     msg.message?.extendedTextMessage?.text ||
+    msg.message?.imageMessage?.caption ||
+    msg.message?.videoMessage?.caption ||
     '';
 
-  const cmd = text.trim().toLowerCase().split(/\s+/)[0];
+  const partes = text.trim().split(/\s+/);
+  const cmd = (partes[0] || '').toLowerCase();
+  const args = partes.slice(1);
   const comandos = ['tabela', 'pagamento', '.ping', '.fechar', '.abrir', '.ban', '.debug'];
-  if (!comandos.includes(cmd)) return;
+  const daPasta = comandosPasta[cmd];
+  if (!comandos.includes(cmd) && !daPasta) return;
 
   const ehGrupo = from.endsWith('@g.us');
 
@@ -56,16 +94,13 @@ async function handleCommand(sock, msg) {
     return;
   }
 
-  const comandoAdm = ['.fechar', '.abrir', '.ban'].includes(cmd);
+  const comandoAdm = ['.fechar', '.abrir', '.ban'].includes(cmd) || comandosAdmPasta.includes(cmd);
 
   if (comandoAdm && !ehGrupo) {
     await sock.sendMessage(from, { text: '⚠️ Esse comando só funciona em grupo.' }, { quoted: msg });
     return;
   }
 
-  // Só quem manda comando de ADM precisa ser ADM.
-  // Não verificamos se o bot é ADM aqui porque os participantes
-  // vêm só com @lid e o bot vem com número, nunca casam.
   if (ehGrupo && comandoAdm && !msg.key.fromMe) {
     const lista = await participantes(sock, from);
     const remetente = [msg.key.participant, msg.key.participantAlt].filter(Boolean);
@@ -76,7 +111,9 @@ async function handleCommand(sock, msg) {
   }
 
   try {
-    if (cmd === '.ping') {
+    if (daPasta && !['.ping', '.ban'].includes(cmd)) {
+      await daPasta(sock, msg, args, text);
+    } else if (cmd === '.ping') {
       await sock.sendMessage(from, { text: '🏓 Pong! NexaBot online ✔️' }, { quoted: msg });
     } else if (cmd === 'tabela') {
       await sock.sendMessage(from, { text: tabela }, { quoted: msg });
