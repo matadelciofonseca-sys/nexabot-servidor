@@ -1,3 +1,4 @@
+console.log('COMMANDS NOVO V3 A CARREGAR');
 const fs = require('fs');
 const path = require('path');
 const tabela = require('./tabela');
@@ -7,21 +8,39 @@ const avisoAdm = `⚠️ *Atenção*
 Para eu fazer isso neste grupo, preciso de ser administrador.
 Por favor, coloca-me como ADM do grupo. 🙏`;
 
-// Carrega todos os ficheiros da pasta comandos automaticamente.
-// Ex: comandos/menu.js vira o comando .menu
+function extrairFuncao(modulo) {
+  if (typeof modulo === 'function') return modulo;
+  if (!modulo || typeof modulo !== 'object') return null;
+  const candidatos = [
+    modulo.execute, modulo.executar, modulo.run, modulo.handler,
+    modulo.comando, modulo.funcao, modulo.default, modulo.main
+  ];
+  for (const c of candidatos) if (typeof c === 'function') return c;
+  for (const chave of Object.keys(modulo)) {
+    if (typeof modulo[chave] === 'function') return modulo[chave];
+  }
+  return null;
+}
+
 const comandosPasta = {};
 try {
   const pasta = path.join(__dirname, 'comandos');
+  console.log('Pasta comandos:', pasta, 'existe:', fs.existsSync(pasta));
   for (const ficheiro of fs.readdirSync(pasta)) {
     if (!ficheiro.endsWith('.js')) continue;
     const nome = ficheiro.replace(/\.js$/, '').toLowerCase();
     try {
-      const funcao = require(path.join(pasta, ficheiro));
-      if (typeof funcao === 'function') {
+      const modulo = require(path.join(pasta, ficheiro));
+      const funcao = extrairFuncao(modulo);
+      if (funcao) {
         comandosPasta['.' + nome] = funcao;
+        const nomeExtra = modulo && (modulo.nome || modulo.name || modulo.comandoNome);
+        if (typeof nomeExtra === 'string' && nomeExtra) {
+          comandosPasta['.' + nomeExtra.replace(/^\./, '').toLowerCase()] = funcao;
+        }
         console.log('Comando carregado: .' + nome);
       } else {
-        console.log('Comando ignorado (não exporta função):', ficheiro);
+        console.log('Comando ignorado (sem função):', ficheiro, typeof modulo, modulo && Object.keys(modulo));
       }
     } catch (e) {
       console.log('Erro a carregar comando', ficheiro, e.message);
@@ -30,13 +49,9 @@ try {
 } catch (e) {
   console.log('Erro a ler pasta comandos:', e.message);
 }
+console.log('Total comandos da pasta:', Object.keys(comandosPasta).length);
 
-// Comandos que só ADM do grupo pode usar
-const comandosAdmPasta = [
-  '.promover', '.despromover', '.rebaixar', '.ban', '.apagar',
-  '.fechargrupo', '.fechartudo', '.hidetag', '.marcartodos',
-  '.tagadm', '.bemvindo', '.reviver'
-];
+const comandosAdmPasta = ['.promover', '.rebaixar', '.apagar', '.settabela'];
 
 async function participantes(sock, groupId) {
   try {
@@ -78,11 +93,21 @@ async function handleCommand(sock, msg) {
   const partes = text.trim().split(/\s+/);
   const cmd = (partes[0] || '').toLowerCase();
   const args = partes.slice(1);
-  const comandos = ['tabela', 'pagamento', '.ping', '.fechar', '.abrir', '.ban', '.debug'];
+  const comandos = ['tabela', 'pagamento', '.ping', '.fechar', '.abrir', '.ban', '.debug', '.comandos'];
   const daPasta = comandosPasta[cmd];
   if (!comandos.includes(cmd) && !daPasta) return;
 
   const ehGrupo = from.endsWith('@g.us');
+
+  if (cmd === '.comandos') {
+    const lista = Object.keys(comandosPasta).sort();
+    await sock.sendMessage(from, {
+      text: lista.length
+        ? 'Comandos da pasta carregados (' + lista.length + '):\n' + lista.join('\n')
+        : 'Nenhum comando da pasta foi carregado.'
+    }, { quoted: msg });
+    return;
+  }
 
   if (cmd === '.debug' && ehGrupo) {
     const lista = await participantes(sock, from);
