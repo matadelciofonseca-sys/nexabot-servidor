@@ -70,7 +70,7 @@ async function useMongoAuthState(number) {
 
 async function startSession(number) {
   if (sessions.has(number)) return sessions.get(number);
-  const s = { number, sock: null, connected: false, qrReady: false, qr: null, pairingCode: null, pairingAt: 0, starting: true };
+  const s = { number, sock: null, connected: false, qrReady: false, qr: null, pairingCode: null, pairingAt: 0, starting: true, nome: '', numeroReal: '' };
   sessions.set(number, s);
   try {
     const { state, saveCreds } = await useMongoAuthState(number);
@@ -80,7 +80,12 @@ async function startSession(number) {
     sock.ev.on('creds.update', saveCreds);
     sock.ev.on('connection.update', async u => {
       if (u.qr) { s.qrReady = true; s.qr = u.qr; console.log(number, 'pronto para pairing'); }
-      if (u.connection === 'open') { s.connected = true; s.starting = false; s.pairingCode = null; s.qr = null; console.log(number, 'bot conectado'); }
+      if (u.connection === 'open') {
+        s.connected = true; s.starting = false; s.pairingCode = null; s.qr = null;
+        s.nome = sock.user?.name || sock.user?.verifiedName || '';
+        s.numeroReal = (sock.user?.id || '').split(':')[0].split('@')[0].replace(/\D/g, '');
+        console.log(number, 'bot conectado', s.nome, s.numeroReal);
+      }
       if (u.connection === 'close') {
         const code = u.lastDisconnect?.error?.output?.statusCode;
         console.log(number, 'conexao fechada', code);
@@ -130,7 +135,11 @@ http.createServer(async (req, res) => {
   if (url.pathname === '/status') {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     const s = sessions.get(number);
-    return res.end(s && s.connected ? 'conectado' : 'desconectado');
+    if (s && s.connected) {
+      const estado = pausados.has(number) ? 'pausado' : 'conectado';
+      return res.end(estado + '\n' + (s.nome || '') + '\n' + (s.numeroReal || number));
+    }
+    return res.end('desconectado');
   }
   if (url.pathname === '/qr') {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -148,18 +157,22 @@ http.createServer(async (req, res) => {
     sessions.delete(number);
     try { if (s && s.sock) await s.sock.logout(); } catch {}
     try { await colecao.deleteMany({ _id: { $regex: '^' + number + ':' } }); } catch {}
+    try { await colecao.deleteOne({ _id: 'pausado:' + number }); } catch {}
     console.log(number, 'bot desconectado');
     return res.end('desconectado');
   }
   if (url.pathname === '/pausar') {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     pausados.add(number);
+    try { await colecao.updateOne({ _id: 'pausado:' + number }, { $set: { value: '1' } }, { upsert: true }); } catch {}
     console.log(number, 'bot pausado');
     return res.end('pausado');
   }
   if (url.pathname === '/ligar') {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     pausados.delete(number);
+    try { await colecao.deleteOne({ _id: 'pausado:' + number }); } catch {}
+    if (number.length >= 10) startSession(number);
     console.log(number, 'bot ligado');
     return res.end('ligado');
   }
@@ -184,6 +197,8 @@ http.createServer(async (req, res) => {
 }).listen(port, async () => {
   console.log('Servidor na porta ' + port);
   await ligarMongo();
+  const paus = await colecao.find({ _id: { $regex: '^pausado:' } }).toArray();
+  for (const doc of paus) pausados.add(doc._id.split(':')[1]);
   const docs = await colecao.find({ _id: { $regex: ':creds$' } }).toArray();
   for (const doc of docs) {
     try {
