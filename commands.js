@@ -1,8 +1,9 @@
-console.log('COMMANDS NOVO V4 A CARREGAR');
+console.log('COMMANDS NOVO V5 A CARREGAR');
 const fs = require('fs');
 const path = require('path');
 const tabela = require('./tabela');
 const pagamento = require('./pagamento');
+const { obterTabela } = require('./comandos/settabela');
 
 const avisoAdm = `⚠️ *Atenção*
 Para eu fazer isso neste grupo, preciso de ser administrador.
@@ -25,7 +26,6 @@ function extrairFuncao(modulo, nome) {
 const comandosPasta = {};
 try {
   const pasta = path.join(__dirname, 'comandos');
-  console.log('Pasta comandos:', pasta, 'existe:', fs.existsSync(pasta));
   for (const ficheiro of fs.readdirSync(pasta)) {
     if (!ficheiro.endsWith('.js')) continue;
     const nome = ficheiro.replace(/\.js$/, '').toLowerCase();
@@ -137,7 +137,8 @@ async function handleCommand(sock, msg) {
     } else if (cmd === '.ping') {
       await sock.sendMessage(from, { text: '🏓 Pong! NexaBot online ✔️' }, { quoted: msg });
     } else if (cmd === 'tabela') {
-      await sock.sendMessage(from, { text: tabela }, { quoted: msg });
+      const textoTabela = await obterTabela(from, tabela);
+      await sock.sendMessage(from, { text: textoTabela }, { quoted: msg });
     } else if (cmd === 'pagamento') {
       await sock.sendMessage(from, { text: pagamento }, { quoted: msg });
     } else if (cmd === '.fechar') {
