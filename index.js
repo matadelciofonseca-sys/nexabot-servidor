@@ -9,6 +9,7 @@ const { handleCommand } = require('./commands');
 const port = process.env.PORT || 3000;
 const sessions = new Map();
 const seen = new Set();
+const pausados = new Set();
 let colecao = null;
 
 async function ligarMongo() {
@@ -91,6 +92,7 @@ async function startSession(number) {
       }
     });
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
+      if (pausados.has(number)) return;
       for (const msg of messages) {
         if (!msg.message || seen.has(msg.key.id)) continue;
         if (type !== 'notify' && !(type === 'append' && msg.key.fromMe)) continue;
@@ -124,9 +126,26 @@ async function ligar(){
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
+  const number = (url.searchParams.get('number') || '').replace(/\D/g, '');
+  if (url.pathname === '/status') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    const s = sessions.get(number);
+    return res.end(s && s.connected ? 'conectado' : 'desconectado');
+  }
+  if (url.pathname === '/pausar') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    pausados.add(number);
+    console.log(number, 'bot pausado');
+    return res.end('pausado');
+  }
+  if (url.pathname === '/ligar') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    pausados.delete(number);
+    console.log(number, 'bot ligado');
+    return res.end('ligado');
+  }
   if (url.pathname === '/pairing') {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-    const number = (url.searchParams.get('number') || '').replace(/\D/g, '');
     if (number.length < 10) return res.end('Número inválido');
     const s = await startSession(number);
     if (s.connected) return res.end('Já está conectado ✔️');
