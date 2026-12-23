@@ -1,3 +1,14 @@
+const { MongoClient } = require('mongodb');
+
+let colecao = null;
+async function config() {
+  if (colecao) return colecao;
+  const client = new MongoClient(process.env.MONGODB_URI);
+  await client.connect();
+  colecao = client.db('nexabot').collection('config');
+  return colecao;
+}
+
 async function recebedor(sock, msg, text) {
   const from = msg.key.remoteJid;
   const col = await config();
@@ -32,3 +43,18 @@ async function recebedor(sock, msg, text) {
   await col.updateOne({ _id: from }, { $set: { [campo]: { numero, nome } } }, { upsert: true });
   await sock.sendMessage(from, { text: '✅ Recebedor ' + (tipo === 'mpesa' ? 'M-Pesa' : 'e-Mola') + ' atualizado:\n' + nome + ' - ' + numero }, { quoted: msg });
 }
+
+async function obterRecebedores(from) {
+  try {
+    const col = await config();
+    const doc = await col.findOne({ _id: from });
+    return {
+      mpesa: doc?.recebedorMpesa || null,
+      emola: doc?.recebedorEmola || null
+    };
+  } catch {
+    return { mpesa: null, emola: null };
+  }
+}
+
+module.exports = { recebedor, obterRecebedores };
