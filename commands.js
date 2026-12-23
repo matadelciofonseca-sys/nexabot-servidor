@@ -1,9 +1,10 @@
-console.log('COMMANDS NOVO V6 A CARREGAR');
+console.log('COMMANDS NOVO V9 A CARREGAR');
 const fs = require('fs');
 const path = require('path');
 const tabela = require('./tabela');
-const pagamento = require('./pagamento');
 const { obterTabela } = require('./comandos/settabela');
+const { obterRecebedores } = require('./comandos/recebedor');
+const { verificarComprovante } = require('./comprovante');
 
 const avisoAdm = `⚠️ *Atenção*
 Para eu fazer isso neste grupo, preciso de ser administrador.
@@ -51,7 +52,30 @@ if (comandosPasta['.recebedor']) {
 }
 console.log('Total comandos da pasta:', Object.keys(comandosPasta).length);
 
-const comandosAdmPasta = ['.promover', '.rebaixar', '.apagar', '.settabela'];
+const comandosAdmPasta = ['.promover', '.rebaixar', '.apagar', '.settabela', '.entregue'];
+
+async function textoPagamento(from) {
+  const r = await obterRecebedores(from);
+  const mpNumero = r.mpesa?.numero || '847916593';
+  const mpNome = r.mpesa?.nome || 'Selestina Ernesto';
+  const emNumero = r.emola?.numero || '878611809';
+  const emNome = r.emola?.nome || 'Fonseca Mata';
+  return `╭─── 💳 *FORMAS DE PAGAMENTO* ───╮
+│
+├── 📱 *M-Pesa*
+│   • Número: \`${mpNumero}\`
+│   • Titular: ${mpNome}
+│
+├── 💳 *e-Mola*
+│   • Número: \`${emNumero}\`
+│   • Titular: ${emNome}
+│
+├── 📌 *Instruções*
+│   Após pagar, envie o comprovativo e o
+│   número que receberá o produto/serviço.
+│
+╰───────────────────────────────────╯`;
+}
 
 async function participantes(sock, groupId) {
   try {
@@ -89,6 +113,8 @@ async function handleCommand(sock, msg) {
     msg.message?.imageMessage?.caption ||
     msg.message?.videoMessage?.caption ||
     '';
+
+  if (!msg.key.fromMe && await verificarComprovante(sock, msg, text)) return;
 
   const partes = text.trim().split(/\s+/);
   const cmd = (partes[0] || '').toLowerCase();
@@ -148,7 +174,7 @@ async function handleCommand(sock, msg) {
       const textoTabela = await obterTabela(from, tabela);
       await sock.sendMessage(from, { text: textoTabela }, { quoted: msg });
     } else if (cmd === 'pagamento') {
-      await sock.sendMessage(from, { text: pagamento }, { quoted: msg });
+      await sock.sendMessage(from, { text: await textoPagamento(from) }, { quoted: msg });
     } else if (cmd === '.fechar') {
       await sock.groupSettingUpdate(from, 'announcement');
       await sock.sendMessage(from, { text: '🔒 Grupo fechado. Só administradores podem enviar mensagens.' }, { quoted: msg });
