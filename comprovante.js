@@ -143,6 +143,7 @@ async function verificarComprovante(sock, msg, text) {
   await col.insertOne({
     _id: chave,
     grupo: from,
+    bot: (sock.user?.id || '').split(':')[0].split('@')[0],
     tipo: dados.tipo,
     transacao: dados.id,
     valor: dados.valor,
