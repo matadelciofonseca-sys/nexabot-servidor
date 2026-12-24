@@ -202,6 +202,18 @@ http.createServer(async (req, res) => {
       return res.end('erro: ' + e.message);
     }
   }
+  if (url.pathname === '/pendentes') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    try {
+      if ((url.searchParams.get('chave') || '') !== (process.env.APP_CHAVE || 'nexabot2026')) return res.end('chave errada');
+      const col = banco.collection('comprovantes');
+      const docs = await col.find({ bot: number, entregue: false, numeroCliente: { $ne: null } }).sort({ data: 1 }).limit(20).toArray();
+      const linhas = docs.map(doc => doc.transacao + '|' + doc.numeroCliente + '|' + String(doc.pacote || '').replace(/\D/g, ''));
+      return res.end(linhas.join('\n'));
+    } catch (e) {
+      return res.end('erro: ' + e.message);
+    }
+  }
   if (url.pathname === '/status') {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     const s = sessions.get(number);
