@@ -173,7 +173,7 @@ http.createServer(async (req, res) => {
       const s = sessions.get(number);
       if (!s || !s.connected || !s.sock) return res.end('bot desligado');
       const col = banco.collection('comprovantes');
-      const doc = await col.findOne({ _id: { $regex: ':' + referencia + '$' } });
+      const doc = await col.findOne({ bot: number, _id: { $regex: ':' + referencia + '$' } });
       if (!doc) return res.end('nao encontrado');
       if (doc.entregue) return res.end('ja entregue');
       const grupo = doc._id.split(':')[0];
