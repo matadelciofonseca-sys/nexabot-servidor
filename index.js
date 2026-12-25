@@ -214,6 +214,23 @@ http.createServer(async (req, res) => {
       return res.end('erro: ' + e.message);
     }
   }
+  if (url.pathname === '/assinatura') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    try {
+      if ((url.searchParams.get('chave') || '') !== (process.env.APP_CHAVE || 'nexabot2026')) return res.end('chave errada');
+      const fimMs = Number(url.searchParams.get('fim') || 0);
+      if (!number || !fimMs) return res.end('sem dados');
+      await banco.collection('config').updateOne(
+        { _id: number },
+        { $set: { assinaturaFim: new Date(fimMs) } },
+        { upsert: true }
+      );
+      console.log(number, 'assinatura sincronizada ate', new Date(fimMs).toISOString());
+      return res.end('ok');
+    } catch (e) {
+      return res.end('erro: ' + e.message);
+    }
+  }
   if (url.pathname === '/status') {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     const s = sessions.get(number);
