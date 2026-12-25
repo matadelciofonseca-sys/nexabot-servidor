@@ -255,12 +255,18 @@ http.createServer(async (req, res) => {
       if (disponivel === !estavaPausado) return res.end(disponivel ? 'aberto' : 'pausado');
       const s = sessions.get(number);
       if (!s || !s.connected || !s.sock) return res.end('bot desligado');
+      const meuNumero = String(s.numeroReal || number);
+      const meuLid = String(s.sock.user?.lid || '').split(':')[0].split('@')[0];
       const grupos = await s.sock.groupFetchAllParticipating();
-      const meusGrupos = Object.values(grupos).filter(g =>
-        (g.participants || []).some(p =>
-          String(p.id || '').split(':')[0].split('@')[0] === String(s.numeroReal || number) && p.admin
-        )
+      const todosGrupos = Object.values(grupos);
+      const meusGrupos = todosGrupos.filter(g =>
+        (g.participants || []).some(p => {
+          if (!p.admin) return false;
+          const ids = [p.id, p.phoneNumber, p.lid].map(x => String(x || '').split(':')[0].split('@')[0]);
+          return ids.includes(meuNumero) || (meuLid && ids.includes(meuLid));
+        })
       );
+      console.log(number, 'grupos total', todosGrupos.length, 'onde sou admin', meusGrupos.length, 'meuNumero', meuNumero, 'meuLid', meuLid);
       if (!disponivel) {
         for (const g of meusGrupos) {
           try {
@@ -275,6 +281,7 @@ http.createServer(async (req, res) => {
               '🙏 Obrigado pela paciência!'
             });
             await s.sock.groupSettingUpdate(g.id, 'announcement');
+            console.log(number, 'grupo fechado', g.subject || g.id);
           } catch (e) { console.log(number, 'erro fechar grupo', g.id, e.message); }
         }
         await col.updateOne({ _id: number }, { $set: { grupoPausado: true } }, { upsert: true });
@@ -291,6 +298,7 @@ http.createServer(async (req, res) => {
             '🚀 Já temos megas outra vez! Podes comprar normalmente.\n\n' +
             '📋 Escreve *tabela* para ver os pacotes.'
           });
+          console.log(number, 'grupo reaberto', g.subject || g.id);
         } catch (e) { console.log(number, 'erro abrir grupo', g.id, e.message); }
       }
       await col.updateOne({ _id: number }, { $set: { grupoPausado: false } }, { upsert: true });
