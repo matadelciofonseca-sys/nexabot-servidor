@@ -231,6 +231,76 @@ http.createServer(async (req, res) => {
       return res.end('erro: ' + e.message);
     }
   }
+  if (url.pathname === '/cartoes') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    try {
+      if ((url.searchParams.get('chave') || '') !== (process.env.APP_CHAVE || 'nexabot2026')) return res.end('chave errada');
+      if (!number) return res.end('sem numero');
+      const saldo1 = Number(url.searchParams.get('saldo1') || 0);
+      const envios1 = Number(url.searchParams.get('envios1') || 0);
+      const saldo2 = Number(url.searchParams.get('saldo2') || 0);
+      const envios2 = Number(url.searchParams.get('envios2') || 0);
+      const ativo = Number(url.searchParams.get('ativo') || 0);
+      const saldoAtivo = ativo === 0 ? saldo1 : saldo2;
+      const enviosAtivo = ativo === 0 ? envios1 : envios2;
+      const disponivel = saldoAtivo > 0 && enviosAtivo < 10;
+      const col = banco.collection('config');
+      const config = await col.findOne({ _id: number });
+      const estavaPausado = !!(config && config.grupoPausado);
+      await col.updateOne(
+        { _id: number },
+        { $set: { saldo1, envios1, saldo2, envios2, cartaoAtivo: ativo } },
+        { upsert: true }
+      );
+      if (disponivel === !estavaPausado) return res.end(disponivel ? 'aberto' : 'pausado');
+      const s = sessions.get(number);
+      if (!s || !s.connected || !s.sock) return res.end('bot desligado');
+      const grupos = await s.sock.groupFetchAllParticipating();
+      const meusGrupos = Object.values(grupos).filter(g =>
+        (g.participants || []).some(p =>
+          String(p.id || '').split(':')[0].split('@')[0] === String(s.numeroReal || number) && p.admin
+        )
+      );
+      if (!disponivel) {
+        for (const g of meusGrupos) {
+          try {
+            await s.sock.sendMessage(g.id, { text:
+              '╭━━━━━━━━━━━━━━━━━━━╮\n' +
+              '   ⏸️ *GRUPO EM PAUSA* ⏸️\n' +
+              '╰━━━━━━━━━━━━━━━━━━━╯\n\n' +
+              '📦 Os megas estão a acabar e já estamos a repor.\n\n' +
+              '✅ *Já mandaste o comprovativo?* Fica descansado: o teu pedido está na fila e vai ser entregue.\n\n' +
+              '⛔ Não faças novos pagamentos por agora.\n' +
+              '🔔 O grupo abre sozinho assim que houver megas.\n\n' +
+              '🙏 Obrigado pela paciência!'
+            });
+            await s.sock.groupSettingUpdate(g.id, 'announcement');
+          } catch (e) { console.log(number, 'erro fechar grupo', g.id, e.message); }
+        }
+        await col.updateOne({ _id: number }, { $set: { grupoPausado: true } }, { upsert: true });
+        console.log(number, 'grupo pausado: SIM', ativo + 1, 'saldo', saldoAtivo, 'envios', enviosAtivo);
+        return res.end('pausado');
+      }
+      for (const g of meusGrupos) {
+        try {
+          await s.sock.groupSettingUpdate(g.id, 'not_announcement');
+          await s.sock.sendMessage(g.id, { text:
+            '╭━━━━━━━━━━━━━━━━━━━╮\n' +
+            '   ✅ *GRUPO ABERTO* ✅\n' +
+            '╰━━━━━━━━━━━━━━━━━━━╯\n\n' +
+            '🚀 Já temos megas outra vez! Podes comprar normalmente.\n\n' +
+            '📋 Escreve *tabela* para ver os pacotes.'
+          });
+        } catch (e) { console.log(number, 'erro abrir grupo', g.id, e.message); }
+      }
+      await col.updateOne({ _id: number }, { $set: { grupoPausado: false } }, { upsert: true });
+      console.log(number, 'grupo aberto: SIM', ativo + 1, 'saldo', saldoAtivo, 'envios', enviosAtivo);
+      return res.end('aberto');
+    } catch (e) {
+      console.log('erro cartoes', e.message);
+      return res.end('erro: ' + e.message);
+    }
+  }
   if (url.pathname === '/status') {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     const s = sessions.get(number);
