@@ -3,13 +3,25 @@ const { obterRecebedores } = require('./comandos/recebedor');
 const { obterTabela } = require('./comandos/settabela');
 const tabelaPadrao = require('./tabela');
 
-let colecao = null;
-async function comprovantes() {
-  if (colecao) return colecao;
+let banco = null;
+async function ligar() {
+  if (banco) return banco;
   const client = new MongoClient(process.env.MONGODB_URI);
   await client.connect();
-  colecao = client.db('nexabot').collection('comprovantes');
-  return colecao;
+  banco = client.db('nexabot');
+  return banco;
+}
+async function comprovantes() {
+  return (await ligar()).collection('comprovantes');
+}
+async function ehSemanal(sock) {
+  try {
+    const bot = (sock.user?.id || '').split(':')[0].split('@')[0];
+    const config = await (await ligar()).collection('config').findOne({ _id: bot });
+    return config?.plano === 'semanal';
+  } catch {
+    return false;
+  }
 }
 
 function normalizarNome(nome) {
@@ -60,13 +72,15 @@ function numeroCliente(texto, numeroRecebedor) {
   return limpos.find((n) => n !== numeroRecebedor) || null;
 }
 
-function mensagemProcessando(referencia, pacote, cliente) {
+function mensagemProcessando(referencia, pacote, cliente, semanal) {
   return '✅ *PAGAMENTO CONFIRMADO!* 🇲🇿\n' +
     '━━━━━━━━━━━━━━━━━━\n' +
     '📢 *Referência:* ' + referencia + '\n' +
     '📦 *Pacote:* ' + pacote + '\n' +
     '📞 *Número:* 258' + cliente + '\n' +
-    '🚀 *O pacote está a ser processado...*\n' +
+    (semanal
+      ? '⏳ *Aguardando o envio pelo administrador...*\n'
+      : '🚀 *O pacote está a ser processado...*\n') +
     '⏱️ Por favor, aguarde!\n' +
     '━━━━━━━━━━━━━━━━━━\n' +
     '🤖 *NEXABOT-BOT*';
@@ -87,7 +101,7 @@ async function verificarNumeroSolto(sock, msg, text) {
 
   await col.updateOne({ _id: pendente._id }, { $set: { numeroCliente: m[1] } });
   await sock.sendMessage(from, {
-    text: mensagemProcessando(pendente.transacao, pendente.pacote, m[1])
+    text: mensagemProcessando(pendente.transacao, pendente.pacote, m[1], await ehSemanal(sock))
   }, { quoted: msg });
   return true;
 }
@@ -145,6 +159,7 @@ async function verificarComprovante(sock, msg, text) {
     grupo: from,
     bot: (sock.user?.id || '').split(':')[0].split('@')[0],
     tipo: dados.tipo,
+    manual: false,
     transacao: dados.id,
     valor: dados.valor,
     pacote,
@@ -158,7 +173,7 @@ async function verificarComprovante(sock, msg, text) {
 
   if (cliente) {
     await sock.sendMessage(from, {
-      text: mensagemProcessando(dados.id, pacote, cliente)
+      text: mensagemProcessando(dados.id, pacote, cliente, await ehSemanal(sock))
     }, { quoted: msg });
   } else {
     await sock.sendMessage(from, {
