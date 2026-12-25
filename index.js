@@ -206,8 +206,11 @@ http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     try {
       if ((url.searchParams.get('chave') || '') !== (process.env.APP_CHAVE || 'nexabot2026')) return res.end('chave errada');
+      const config = await banco.collection('config').findOne({ _id: number });
+      const filtro = { bot: number, entregue: false, numeroCliente: { $ne: null } };
+      if (config?.plano === 'semanal') filtro.manual = true;
       const col = banco.collection('comprovantes');
-      const docs = await col.find({ bot: number, entregue: false, numeroCliente: { $ne: null } }).sort({ data: 1 }).limit(20).toArray();
+      const docs = await col.find(filtro).sort({ data: 1 }).limit(20).toArray();
       const linhas = docs.map(doc => doc.transacao + '|' + doc.numeroCliente + '|' + String(doc.pacote || '').replace(/\D/g, ''));
       return res.end(linhas.join('\n'));
     } catch (e) {
@@ -220,12 +223,17 @@ http.createServer(async (req, res) => {
       if ((url.searchParams.get('chave') || '') !== (process.env.APP_CHAVE || 'nexabot2026')) return res.end('chave errada');
       const fimMs = Number(url.searchParams.get('fim') || 0);
       if (!number || !fimMs) return res.end('sem dados');
+      let plano = (url.searchParams.get('plano') || '').toLowerCase();
+      if (!['semanal', 'quinzenal', 'mensal'].includes(plano)) {
+        const dias = (fimMs - Date.now()) / 86400000;
+        plano = dias <= 8 ? 'semanal' : dias <= 16 ? 'quinzenal' : 'mensal';
+      }
       await banco.collection('config').updateOne(
         { _id: number },
-        { $set: { assinaturaFim: new Date(fimMs) } },
+        { $set: { assinaturaFim: new Date(fimMs), plano } },
         { upsert: true }
       );
-      console.log(number, 'assinatura sincronizada ate', new Date(fimMs).toISOString());
+      console.log(number, 'assinatura sincronizada ate', new Date(fimMs).toISOString(), 'plano', plano);
       return res.end('ok');
     } catch (e) {
       return res.end('erro: ' + e.message);
