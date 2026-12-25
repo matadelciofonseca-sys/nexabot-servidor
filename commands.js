@@ -52,7 +52,7 @@ if (comandosPasta['.recebedor']) {
 }
 console.log('Total comandos da pasta:', Object.keys(comandosPasta).length);
 
-const comandosAdmPasta = ['.promover', '.rebaixar', '.apagar', '.settabela', '.entregue'];
+const comandosAdmPasta = ['.promover', '.rebaixar', '.apagar', '.settabela', '.entregue', '.r'];
 
 async function textoPagamento(from) {
   const r = await obterRecebedores(from);
