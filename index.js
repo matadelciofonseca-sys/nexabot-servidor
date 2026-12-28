@@ -207,8 +207,10 @@ http.createServer(async (req, res) => {
     try {
       if ((url.searchParams.get('chave') || '') !== (process.env.APP_CHAVE || 'nexabot2026')) return res.end('chave errada');
       const config = await banco.collection('config').findOne({ _id: number });
+      const diasPlano = Number(config?.dias || 0);
+      const automatico = diasPlano >= 15 && config?.assinaturaFim && new Date(config.assinaturaFim) > new Date();
       const filtro = { bot: number, entregue: false, numeroCliente: { $ne: null } };
-      if (config?.plano === 'semanal') filtro.manual = true;
+      if (!automatico) filtro.manual = true;
       const col = banco.collection('comprovantes');
       const docs = await col.find(filtro).sort({ data: 1 }).limit(20).toArray();
       const linhas = docs.map(doc => doc.transacao + '|' + doc.numeroCliente + '|' + String(doc.pacote || '').replace(/\D/g, ''));
@@ -216,24 +218,31 @@ http.createServer(async (req, res) => {
     } catch (e) {
       return res.end('erro: ' + e.message);
     }
-  }
-  if (url.pathname === '/assinatura') {
+  }  if (url.pathname === '/assinatura') {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     try {
       if ((url.searchParams.get('chave') || '') !== (process.env.APP_CHAVE || 'nexabot2026')) return res.end('chave errada');
+      if (!number) return res.end('sem numero');
       const fimMs = Number(url.searchParams.get('fim') || 0);
-      if (!number || !fimMs) return res.end('sem dados');
-      let plano = (url.searchParams.get('plano') || '').toLowerCase();
-      if (!['semanal', 'quinzenal', 'mensal'].includes(plano)) {
-        const dias = (fimMs - Date.now()) / 86400000;
-        plano = dias <= 8 ? 'semanal' : dias <= 16 ? 'quinzenal' : 'mensal';
+      const dias = Number(url.searchParams.get('dias') || 0);
+      const uid = url.searchParams.get('uid') || '';
+      const planoTexto = (url.searchParams.get('plano') || '').trim();
+      if (!fimMs || !dias) {
+        await banco.collection('config').updateOne(
+          { _id: number },
+          { $set: { assinaturaFim: null, plano: 'nenhum', planoTexto: 'nenhum', dias: 0, uid } },
+          { upsert: true }
+        );
+        console.log(number, 'assinatura removida');
+        return res.end('removida');
       }
+      const plano = dias >= 28 ? 'mensal' : dias >= 15 ? 'quinzenal' : 'semanal';
       await banco.collection('config').updateOne(
         { _id: number },
-        { $set: { assinaturaFim: new Date(fimMs), plano } },
+        { $set: { assinaturaFim: new Date(fimMs), plano, planoTexto, dias, uid } },
         { upsert: true }
       );
-      console.log(number, 'assinatura sincronizada ate', new Date(fimMs).toISOString(), 'plano', plano);
+      console.log(number, 'assinatura sincronizada ate', new Date(fimMs).toISOString(), 'plano', plano, 'dias', dias);
       return res.end('ok');
     } catch (e) {
       return res.end('erro: ' + e.message);
