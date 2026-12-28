@@ -1,6 +1,7 @@
 const { MongoClient } = require('mongodb');
 const { obterRecebedores } = require('./comandos/recebedor');
 const { obterTabela } = require('./comandos/settabela');
+const { adicionarMegas } = require('./comandos/rank');
 const tabelaPadrao = require('./tabela');
 
 let banco = null;
@@ -14,13 +15,21 @@ async function ligar() {
 async function comprovantes() {
   return (await ligar()).collection('comprovantes');
 }
-async function ehSemanal(sock) {
+async function ehManual(sock) {
   try {
     const bot = (sock.user?.id || '').split(':')[0].split('@')[0];
-    const config = await (await ligar()).collection('config').findOne({ _id: bot });
-    return config?.plano === 'semanal';
+    const ids = [bot, bot.startsWith('258') ? bot.slice(3) : '258' + bot];
+    const col = (await ligar()).collection('config');
+    for (const id of ids) {
+      const config = await col.findOne({ _id: id });
+      if (config?.assinaturaFim) {
+        const dias = Number(config.dias || 0);
+        return !(dias >= 15 && new Date(config.assinaturaFim) > new Date());
+      }
+    }
+    return true;
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -72,13 +81,13 @@ function numeroCliente(texto, numeroRecebedor) {
   return limpos.find((n) => n !== numeroRecebedor) || null;
 }
 
-function mensagemProcessando(referencia, pacote, cliente, semanal) {
+function mensagemProcessando(referencia, pacote, cliente, manual) {
   return '✅ *PAGAMENTO CONFIRMADO!* 🇲🇿\n' +
     '━━━━━━━━━━━━━━━━━━\n' +
     '📢 *Referência:* ' + referencia + '\n' +
     '📦 *Pacote:* ' + pacote + '\n' +
     '📞 *Número:* 258' + cliente + '\n' +
-    (semanal
+    (manual
       ? '⏳ *Aguardando o envio pelo administrador...*\n'
       : '🚀 *O pacote está a ser processado...*\n') +
     '⏱️ Por favor, aguarde!\n' +
@@ -86,7 +95,15 @@ function mensagemProcessando(referencia, pacote, cliente, semanal) {
     '🤖 *NEXABOT-BOT*';
 }
 
-async function verificarNumeroSolto(sock, msg, text) {
+async function somarRank(grupo, remetente, pacote) {
+  try {
+    const numero = (remetente || '').split(':')[0].split('@')[0].replace(/\D/g, '');
+    const megas = parseInt(String(pacote || '').replace(/\D/g, '')) || 0;
+    if (numero && megas) await adicionarMegas(grupo, numero, megas);
+  } catch (e) {
+    console.log('Erro rank', e.message);
+  }
+}async function verificarNumeroSolto(sock, msg, text) {
   const m = (text || '').trim().match(/^(?:258)?(8\d{8})$/);
   if (!m) return false;
 
@@ -100,8 +117,9 @@ async function verificarNumeroSolto(sock, msg, text) {
   if (!pendente) return false;
 
   await col.updateOne({ _id: pendente._id }, { $set: { numeroCliente: m[1] } });
+  await somarRank(from, remetente, pendente.pacote);
   await sock.sendMessage(from, {
-    text: mensagemProcessando(pendente.transacao, pendente.pacote, m[1], await ehSemanal(sock))
+    text: mensagemProcessando(pendente.transacao, pendente.pacote, m[1], await ehManual(sock))
   }, { quoted: msg });
   return true;
 }
@@ -153,6 +171,7 @@ async function verificarComprovante(sock, msg, text) {
   }
 
   const cliente = numeroCliente(text, esperado.numero);
+  const remetente = msg.key.participant || msg.key.remoteJid;
 
   await col.insertOne({
     _id: chave,
@@ -166,14 +185,15 @@ async function verificarComprovante(sock, msg, text) {
     numero: dados.numero,
     nome: dados.nome,
     numeroCliente: cliente,
-    remetente: msg.key.participant || msg.key.remoteJid,
+    remetente,
     entregue: false,
     data: new Date()
   });
 
   if (cliente) {
+    await somarRank(from, remetente, pacote);
     await sock.sendMessage(from, {
-      text: mensagemProcessando(dados.id, pacote, cliente, await ehSemanal(sock))
+      text: mensagemProcessando(dados.id, pacote, cliente, await ehManual(sock))
     }, { quoted: msg });
   } else {
     await sock.sendMessage(from, {
