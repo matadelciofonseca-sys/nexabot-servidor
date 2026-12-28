@@ -9,7 +9,15 @@ async function config() {
   return colecao;
 }
 
+function ligarEvento(sock) {
+  if (!sock || sock.__boasvindasLigado) return;
+  sock.__boasvindasLigado = true;
+  sock.ev.on('group-participants.update', (update) => eventoParticipantes(sock, update));
+  console.log('Boas-vindas: evento ligado');
+}
+
 async function boasvindas(sock, msg, text) {
+  ligarEvento(sock);
   const from = msg.key.remoteJid;
   const opcao = text.trim().toLowerCase().split(/\s+/)[1];
   const col = await config();
@@ -35,7 +43,7 @@ async function eventoParticipantes(sock, update) {
     if (!doc?.boasvindas) return;
 
     for (const participante of update.participants || []) {
-      const jid = typeof participante === 'string' ? participante : (participante.id || participante.jid);
+      const jid = typeof participante === 'string' ? participante : (participante.id || participante.jid || participante.phoneNumber);
       if (!jid) continue;
       const numero = jid.split(':')[0].split('@')[0];
 
@@ -56,4 +64,4 @@ async function eventoParticipantes(sock, update) {
   }
 }
 
-module.exports = { boasvindas, eventoParticipantes };
+module.exports = { boasvindas, eventoParticipantes, ligarEvento };
