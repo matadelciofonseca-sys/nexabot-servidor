@@ -42,8 +42,13 @@ async function bot(sock, msg, text) {
     const inicio = Math.max(agora, fimAtual);
     const novoFim = new Date(inicio + dias * 24 * 60 * 60 * 1000);
     const dono = (sock?.user?.id || '').split(':')[0].split('@')[0];
-    await col.updateOne({ _id: dono }, { $set: { assinaturaFim: novoFim } }, { upsert: true });
-    await sock.sendMessage(from, { text: '✅ Assinatura ativada por +' + dias + ' dias.\n📅 Termina: ' + novoFim.toLocaleDateString('pt-MZ') }, { quoted: msg });
+    const plano = dias >= 28 ? 'mensal' : dias >= 15 ? 'quinzenal' : 'semanal';
+    await col.updateOne(
+      { _id: dono },
+      { $set: { assinaturaFim: novoFim, dias, plano, planoTexto: dias + ' dias' } },
+      { upsert: true }
+    );
+    await sock.sendMessage(from, { text: '✅ Assinatura ativada por +' + dias + ' dias.\n📦 Plano: ' + plano + ' (' + dias + ' dias)' + (dias >= 15 ? '\n⚡ Entrega automática: ON' : '\n⚠️ Entrega automática: OFF (só a partir de 15 dias)') + '\n📅 Termina: ' + novoFim.toLocaleDateString('pt-MZ') }, { quoted: msg });
     return;
   }
 
@@ -55,14 +60,19 @@ async function bot(sock, msg, text) {
 
   const fim = new Date(doc.assinaturaFim);
   const restanteMs = fim.getTime() - Date.now();
-  const dias = Math.ceil(restanteMs / (24 * 60 * 60 * 1000));
+  const diasRestantes = Math.ceil(restanteMs / (24 * 60 * 60 * 1000));
+  const diasPlano = Number(doc.dias || 0);
+  const planoTexto = doc.planoTexto || (diasPlano ? diasPlano + ' dias' : doc.plano || '-');
+  const automatico = diasPlano >= 15 && diasRestantes > 0;
   const vendas = doc.vendasOff ? '🔴 OFF' : '🟢 ON';
 
   await sock.sendMessage(from, {
     text: '🤖 *NexaBot*\n\n' +
-      (dias > 0 ? '✅ Assinatura ativa' : '❌ Assinatura expirada') +
+      (diasRestantes > 0 ? '✅ Assinatura ativa' : '❌ Assinatura expirada') +
+      '\n📦 Plano: *' + planoTexto + '*' +
+      '\n⚡ Entrega automática: ' + (automatico ? '🟢 ON' : '🔴 OFF (só a partir de 15 dias)') +
       '\n📅 Termina: ' + fim.toLocaleDateString('pt-MZ') +
-      '\n⏳ Faltam: *' + Math.max(dias, 0) + ' dia(s)*' +
+      '\n⏳ Faltam: *' + Math.max(diasRestantes, 0) + ' dia(s)*' +
       '\n🛒 Vendas: ' + vendas
   }, { quoted: msg });
 }
