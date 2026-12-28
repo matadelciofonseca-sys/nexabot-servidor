@@ -9,16 +9,16 @@ async function config() {
   return colecao;
 }
 
-function candidatos(sock, from) {
-  const dono = (sock?.user?.id || '').split(':')[0].split('@')[0];
-  const lista = [from, dono];
+function candidatos(sock) {
+  const dono = (sock?.user?.id || '').split(':')[0].split('@')[0].replace(/\D/g, '');
+  const lista = [dono];
   if (dono.startsWith('258')) lista.push(dono.slice(3));
   else if (dono) lista.push('258' + dono);
   return [...new Set(lista.filter(Boolean))];
 }
 
-async function acharDoc(col, sock, from) {
-  for (const id of candidatos(sock, from)) {
+async function acharDoc(col, sock) {
+  for (const id of candidatos(sock)) {
     const doc = await col.findOne({ _id: id });
     if (doc?.assinaturaFim) return doc;
   }
@@ -29,7 +29,7 @@ async function bot(sock, msg, text) {
   const from = msg.key.remoteJid;
   const partes = text.trim().toLowerCase().split(/\s+/);
   const col = await config();
-  const doc = await acharDoc(col, sock, from);
+  const doc = await acharDoc(col, sock);
 
   if (partes[1] === 'ativar') {
     if (!msg.key.fromMe) {
@@ -41,10 +41,10 @@ async function bot(sock, msg, text) {
     const fimAtual = doc?.assinaturaFim ? new Date(doc.assinaturaFim).getTime() : 0;
     const inicio = Math.max(agora, fimAtual);
     const novoFim = new Date(inicio + dias * 24 * 60 * 60 * 1000);
-    const dono = (sock?.user?.id || '').split(':')[0].split('@')[0];
+    const dono = candidatos(sock)[0];
     const plano = dias >= 28 ? 'mensal' : dias >= 15 ? 'quinzenal' : 'semanal';
     await col.updateOne(
-      { _id: dono },
+      { _id: doc?._id || dono },
       { $set: { assinaturaFim: novoFim, dias, plano, planoTexto: dias + ' dias' } },
       { upsert: true }
     );
@@ -53,8 +53,8 @@ async function bot(sock, msg, text) {
   }
 
   if (!doc?.assinaturaFim) {
-    console.log('Sem assinatura. Procurei:', candidatos(sock, from));
-    await sock.sendMessage(from, { text: '🤖 *NexaBot*\n\n❌ Sem assinatura ativa neste grupo.\nAtiva no app NexaBot.' }, { quoted: msg });
+    console.log('Sem assinatura. Procurei:', candidatos(sock));
+    await sock.sendMessage(from, { text: '🤖 *NexaBot*\n\n❌ Sem assinatura ativa neste número.\nAtiva no app NexaBot.' }, { quoted: msg });
     return;
   }
 
@@ -80,7 +80,7 @@ async function bot(sock, msg, text) {
 async function assinaturaAtiva(from, sock) {
   try {
     const col = await config();
-    const doc = await acharDoc(col, sock, from);
+    const doc = await acharDoc(col, sock);
     if (!doc?.assinaturaFim) return false;
     return new Date(doc.assinaturaFim).getTime() > Date.now();
   } catch {
